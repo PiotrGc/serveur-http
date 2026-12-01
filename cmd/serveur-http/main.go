@@ -30,7 +30,12 @@ func main() {
 	dir := flag.String("dir", ".", "dossier à partager en lecture seule")
 	maxConns := flag.Int("max-conns", server.DefaultMaxConns, "nombre maximum de connexions simultanées")
 	lan := flag.Bool("lan", false, "ouvrir au réseau local (Wi-Fi), avec un mot de passe tiré au hasard")
+	passwordFile := flag.String("password-file", "", "avec -lan : lire le mot de passe dans ce fichier (une ligne, 12 caractères au moins) au lieu de le tirer au hasard")
 	flag.Parse()
+	// Sans -lan, il n'y a pas de mot de passe : l'option serait ignorée sans rien dire.
+	if *passwordFile != "" && !*lan {
+		log.Fatal("-password-file ne sert qu'avec -lan")
+	}
 	if *port < 1 || *port > 65535 {
 		log.Fatalf("port invalide : %d", *port)
 	}
@@ -53,9 +58,15 @@ func main() {
 	var password string
 	if *lan {
 		// Ouvert au Wi-Fi : n'importe quel appareil du réseau peut se connecter, donc mot de passe
-		// obligatoire. Il change à chaque lancement : rien à retenir, rien qui traîne dans un fichier.
-		if password, err = auth.NewPassword(); err != nil {
-			log.Fatalf("impossible de tirer un mot de passe : %v", err)
+		// obligatoire. Par défaut, il change à chaque lancement : rien à retenir, rien qui traîne dans un
+		// fichier. Avec -password-file (Docker), il est fixe et lu dans le secret.
+		if *passwordFile != "" {
+			password, err = auth.ReadPasswordFile(*passwordFile)
+		} else {
+			password, err = auth.NewPassword()
+		}
+		if err != nil {
+			log.Fatalf("mot de passe : %v", err)
 		}
 		handler = (&auth.Guard{Password: password}).Wrap(d.Serve)
 	}
@@ -65,7 +76,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("impossible d'écouter sur %s : %v", addr, err)
 	}
-	printBanner(abs, *lan, *port, password)
+	printBanner(abs, *lan, *port, password, *passwordFile)
 
 	srv := &server.Server{Handler: handler, MaxConns: *maxConns}
 
@@ -124,7 +135,7 @@ func lanIPs() []string {
 }
 
 // printBanner affiche ce qu'il faut savoir au lancement : dossier, adresses, mot de passe.
-func printBanner(dir string, lan bool, port int, password string) {
+func printBanner(dir string, lan bool, port int, password, passwordFile string) {
 	log.Printf("serveur-http partage %s (lecture seule) — Ctrl+C pour arrêter", dir)
 	if !lan {
 		log.Printf("sur ce PC seulement : http://127.0.0.1:%d (option -lan pour le téléphone)", port)
@@ -137,8 +148,18 @@ func printBanner(dir string, lan bool, port int, password string) {
 	for _, ip := range ips {
 		log.Printf("sur le téléphone (même Wi-Fi) : http://%s:%d", ip, port)
 	}
-	// fmt.Printf vers la sortie standard, sans la date : le mot de passe ne part pas dans le journal
+	// fmt.Print vers la sortie standard, sans la date : le mot de passe ne part pas dans le journal
 	// si la sortie d'erreur est redirigée vers un fichier.
-	fmt.Printf("\n  Mot de passe : %s   (nom d'utilisateur : n'importe lequel)\n\n", password)
+	fmt.Print(passwordNotice(password, passwordFile))
 	log.Print("sans HTTPS, ce mot de passe circule en clair sur le Wi-Fi : à utiliser chez toi, pas sur un Wi-Fi public")
+}
+
+// passwordNotice : la ligne qui donne le mot de passe au lancement. Un mot de passe lu dans un fichier
+// n'est jamais affiché : dans Docker, la sortie standard part dans `docker logs`, que d'autres outils
+// lisent et gardent. On l'a déjà, puisqu'on l'a écrit dans le fichier.
+func passwordNotice(password, passwordFile string) string {
+	if passwordFile != "" {
+		return fmt.Sprintf("\n  Mot de passe : celui du fichier %s   (nom d'utilisateur : n'importe lequel)\n\n", passwordFile)
+	}
+	return fmt.Sprintf("\n  Mot de passe : %s   (nom d'utilisateur : n'importe lequel)\n\n", password)
 }

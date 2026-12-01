@@ -1,8 +1,9 @@
-// Tests du programme : l'adresse d'écoute selon -lan.
+// Tests du programme : l'adresse d'écoute selon -lan, et l'affichage du mot de passe.
 package main
 
 import (
 	"net"
+	"strings"
 	"testing"
 )
 
@@ -14,6 +15,18 @@ func TestAdresseEcoute(t *testing.T) {
 	}
 	if got := listenAddr(true, 8080); got != "0.0.0.0:8080" {
 		t.Errorf("avec -lan : %q", got)
+	}
+}
+
+// TestMotDePasseAffiche : un mot de passe tiré au hasard est affiché (sinon on ne peut pas se connecter) ;
+// un mot de passe lu dans un fichier ne l'est jamais (il partirait dans `docker logs`).
+func TestMotDePasseAffiche(t *testing.T) {
+	if got := passwordNotice("abc-tire-au-hasard", ""); !strings.Contains(got, "abc-tire-au-hasard") {
+		t.Errorf("mot de passe tiré au hasard non affiché : %q", got)
+	}
+	got := passwordNotice("secret-du-fichier", "/run/secrets/mdp")
+	if strings.Contains(got, "secret-du-fichier") || !strings.Contains(got, "/run/secrets/mdp") {
+		t.Errorf("mot de passe du fichier : %q, attendu le chemin et jamais le mot de passe", got)
 	}
 }
 

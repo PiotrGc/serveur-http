@@ -1,0 +1,13 @@
+# Ce que « docker build » n'envoie pas au moteur : rien de tout ça ne sert à compiler, et .git ou un
+# binaire local feraient grossir le contexte (et changer le cache) pour rien.
+.git
+.github
+*.exe
+bin/
+*.test
+*.out
+*.prof
+.env
+.env.*
+Dockerfile
+.dockerignore

@@ -27,7 +27,20 @@ Avec `-lan`, le serveur affiche les adresses à taper sur le téléphone (ex. `h
 | `-dir` | `.` | dossier partagé |
 | `-port` | `8080` | port d'écoute |
 | `-lan` | non | écoute sur toutes les cartes réseau, mot de passe obligatoire |
+| `-password-file` | aucun | avec `-lan` : mot de passe lu dans ce fichier (une ligne, 12 caractères au moins), au lieu d'être tiré au hasard. Il n'est jamais affiché. Le fichier est refusé si d'autres utilisateurs peuvent le modifier |
 | `-max-conns` | `100` | connexions simultanées au maximum |
+
+## Docker
+L'image part de `scratch` : elle ne contient que le binaire, et tourne avec l'utilisateur `nobody` (65534). La CI la publie sur GHCR à chaque tag `v*`.
+
+```sh
+echo "un-mot-de-passe-assez-long" > mdp.txt && chmod 0644 mdp.txt
+docker run -d -p 127.0.0.1:8080:8080 --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v "$PWD/mon-dossier:/data:ro" -v "$PWD/mdp.txt:/run/secrets/serveur_http_password:ro" \
+  ghcr.io/piotrgc/serveur-http:v1.1
+```
+
+Le conteneur écoute sur toutes ses interfaces (`-lan`), sinon on ne pourrait pas le joindre depuis l'extérieur du conteneur. C'est `-p 127.0.0.1:…` qui garde le port sur la machine. Les adresses « pour le téléphone » qu'il affiche au démarrage sont celles du réseau interne de Docker : il ne faut pas en tenir compte. `scripts/test-image.sh` vérifie tout ça sur une image construite.
 
 Ctrl+C arrête le serveur proprement : il n'accepte plus de connexions et laisse 5 s aux téléchargements en cours.
 
@@ -133,3 +146,4 @@ Plus de 130 tests : des tests en table pour le parser, et des tests d'intégrati
 - **V0.6** : gzip au fil de l'eau et `Transfer-Encoding: chunked` écrit à la main
 - **V0.7** : accès Wi-Fi (`-lan`) avec mot de passe, blocage en 429, limite par IP, 503 immédiate, débit minimum. Testé sur un vrai téléphone
 - **V1.0** : README, benchmark (`cmd/bench`)
+- **V1.1** : `-password-file`, l'image Docker `scratch` et la CI (tests, puis publication sur GHCR)
