@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -237,10 +238,11 @@ func TestListingEchappeLesNoms(t *testing.T) {
 // sont aussi arrêtées par os.Root (deuxième barrière) : sans ce test, une barrière cassée
 // passerait inaperçue tant que l'autre tient. Chaque barrière doit tenir seule.
 func TestCleanPath(t *testing.T) {
-	cas := []struct {
+	type casChemin struct {
 		target, urlPath, rel string
 		status               int
-	}{
+	}
+	cas := []casChemin{
 		{"/", "/", ".", 0},
 		{"/cours/td1.pdf?x=1", "/cours/td1.pdf", "cours/td1.pdf", 0},
 		{"/cours/", "/cours/", "cours", 0},
@@ -254,12 +256,18 @@ func TestCleanPath(t *testing.T) {
 		{`/..\secret.txt`, "", "", 400},
 		{"/C:/Windows/win.ini", "", "", 400},
 		{"/a.txt::$DATA", "", "", 400},
-		{"/NUL", "", "", 404},
 		// Depuis Windows 11, seul « CON » sans extension ouvre un périphérique : « CON.txt » est un nom
 		// de fichier normal, et filepath.IsLocal suit cette règle. Il passe donc cette barrière.
 		{"/cours/CON.txt", "/cours/CON.txt", "cours/CON.txt", 0},
-		{"/cours/CON", "", "", 404},
-		{"/com1", "", "", 404},
+	}
+	// Les noms de périphériques de Windows (NUL, CON, COM1…) : refusés sous Windows, où ils ouvriraient un
+	// périphérique. Sous Linux (dans Docker, par exemple), ce sont des noms de fichier comme les autres.
+	for _, r := range []struct{ target, rel string }{{"/NUL", "NUL"}, {"/cours/CON", "cours/CON"}, {"/com1", "com1"}} {
+		if runtime.GOOS == "windows" {
+			cas = append(cas, casChemin{r.target, "", "", 404})
+		} else {
+			cas = append(cas, casChemin{r.target, r.target, r.rel, 0})
+		}
 	}
 	for _, c := range cas {
 		urlPath, rel, status := cleanPath(c.target)

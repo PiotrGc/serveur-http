@@ -471,24 +471,44 @@ type deadlineWriter struct {
 	windowBytes int64     // octets envoyés depuis windowStart
 }
 
-// Write envoie p. Le débit est contrôlé au début de chaque morceau (4 Kio au plus, à cause du
-// tampon de WriteResponse). Un seul morceau ne peut pas rester bloqué indéfiniment non plus :
-// l'échéance d'écriture le coupe s'il dépasse timeout. Les deux ensemble couvrent tous les rythmes lents.
+// Write envoie p (4 Kio au plus, à cause du tampon de WriteResponse). Le débit est contrôlé à chaque
+// fin de fenêtre, MÊME pendant qu'une écriture est bloquée : l'échéance de l'écriture est la fin de la
+// fenêtre en cours, et quand elle tombe, on contrôle le débit puis on reprend là où on s'était arrêté.
+// Pourquoi : sous Linux, le tampon d'envoi du noyau grandit jusqu'à plusieurs Mo, et une écriture
+// bloquée n'est réveillée que quand une bonne partie s'est vidée. Un client lent la garde bloquée des
+// secondes entières : un contrôle fait seulement au début de Write ne tournerait jamais.
+// Le délai d'écriture (timeout) reste la limite d'un morceau, compté depuis le début de Write.
 func (d *deadlineWriter) Write(p []byte) (int, error) {
-	now := time.Now()
-	if d.windowStart.IsZero() {
-		d.windowStart = now
-	} else if elapsed := now.Sub(d.windowStart); elapsed >= d.window {
-		// Fin d'une fenêtre : a-t-on envoyé au moins minRate octets par seconde ?
-		if float64(d.windowBytes) < float64(d.minRate)*elapsed.Seconds() {
-			return 0, errTooSlow
+	start := time.Now()
+	limit := start.Add(d.timeout)
+	written := 0
+	for {
+		now := time.Now()
+		if d.windowStart.IsZero() {
+			d.windowStart = now
+		} else if elapsed := now.Sub(d.windowStart); elapsed >= d.window {
+			// Fin d'une fenêtre : a-t-on envoyé au moins minRate octets par seconde ?
+			if float64(d.windowBytes) < float64(d.minRate)*elapsed.Seconds() {
+				return written, errTooSlow
+			}
+			d.windowStart, d.windowBytes = now, 0
 		}
-		d.windowStart, d.windowBytes = now, 0
+		// L'échéance : la fin de la fenêtre, ou la limite du morceau si elle arrive avant.
+		deadline := d.windowStart.Add(d.window)
+		if limit.Before(deadline) {
+			deadline = limit
+		}
+		d.conn.SetWriteDeadline(deadline)
+		n, err := d.conn.Write(p[written:])
+		written += n
+		d.windowBytes += int64(n)
+		// Échéance de fin de fenêtre (et pas la limite du morceau) : on boucle pour contrôler le débit.
+		// Une connexion dont l'échéance est passée reste utilisable avec une nouvelle échéance.
+		if errors.Is(err, os.ErrDeadlineExceeded) && time.Now().Before(limit) {
+			continue
+		}
+		return written, err
 	}
-	d.conn.SetWriteDeadline(now.Add(d.timeout))
-	n, err := d.conn.Write(p)
-	d.windowBytes += int64(n)
-	return n, err
 }
 
 // logRequest écrit une ligne par requête : IP, méthode, chemin, statut, durée.
