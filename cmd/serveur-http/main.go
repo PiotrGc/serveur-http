@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/PiotrGc/serveur-http/internal/auth"
@@ -81,8 +82,10 @@ func main() {
 	srv := &server.Server{Handler: handler, MaxConns: *maxConns}
 
 	// signal.NotifyContext rend un contexte qui est « annulé » quand le programme reçoit Ctrl+C
-	// (os.Interrupt). Sans ça, Ctrl+C tuerait le programme net, en coupant les téléchargements en cours.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// (os.Interrupt) ou SIGTERM (le signal de `docker stop` et de systemd). Sans ça, le programme serait
+	// tué net, en coupant les téléchargements en cours. Dans un conteneur, c'est pire : le processus n°1
+	// ignore les signaux qu'il n'écoute pas, donc `docker stop` attendrait 10 s avant de le tuer.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	// Serve tourne dans une goroutine. Le channel errc rapporte sa fin (erreur grave, ou fermeture).

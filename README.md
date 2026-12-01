@@ -42,7 +42,7 @@ docker run -d -p 127.0.0.1:8080:8080 --read-only --cap-drop ALL --security-opt n
 
 Le conteneur écoute sur toutes ses interfaces (`-lan`), sinon on ne pourrait pas le joindre depuis l'extérieur du conteneur. C'est `-p 127.0.0.1:…` qui garde le port sur la machine. Les adresses « pour le téléphone » qu'il affiche au démarrage sont celles du réseau interne de Docker : il ne faut pas en tenir compte. `scripts/test-image.sh` vérifie tout ça sur une image construite.
 
-Ctrl+C arrête le serveur proprement : il n'accepte plus de connexions et laisse 5 s aux téléchargements en cours.
+Ctrl+C (ou SIGTERM, le signal de `docker stop`) arrête le serveur proprement : il n'accepte plus de connexions et laisse 5 s aux téléchargements en cours.
 
 ## Architecture
 
@@ -147,3 +147,4 @@ Plus de 130 tests : des tests en table pour le parser, et des tests d'intégrati
 - **V0.7** : accès Wi-Fi (`-lan`) avec mot de passe, blocage en 429, limite par IP, 503 immédiate, débit minimum. Testé sur un vrai téléphone
 - **V1.0** : README, benchmark (`cmd/bench`)
 - **V1.1** : `-password-file`, l'image Docker `scratch` et la CI (tests, puis publication sur GHCR)
+- **V1.1.1** : arrêt propre sur SIGTERM (`docker stop`), et non plus seulement sur Ctrl+C

@@ -75,7 +75,15 @@ verifier "avec le mot de passe du fichier : le contenu du fichier" $?
 ! docker logs "$nom" 2>&1 | grep -qF "$mdp"
 verifier "mot de passe absent de docker logs" $?
 
-# 7. Un fichier de mot de passe modifiable par tous est refusé : le conteneur s'arrête en le disant.
+# 7. docker stop envoie SIGTERM : le serveur doit s'arrêter proprement, et vite (sans attendre les 10 s au
+#    bout desquelles Docker tue le processus).
+debut=$(date +%s%N)
+docker stop "$nom" >/dev/null
+duree_ms=$((($(date +%s%N) - debut) / 1000000))
+[ "$duree_ms" -lt 5000 ] && docker logs "$nom" 2>&1 | grep -q "arrêt propre terminé"
+verifier "docker stop : arrêt propre en ${duree_ms} ms" $?
+
+# 8. Un fichier de mot de passe modifiable par tous est refusé : le conteneur s'arrête en le disant.
 chmod 0666 "$tmp/mdp"
 docker run --name "$nom-refus" --read-only --cap-drop ALL --security-opt no-new-privileges \
   -v "$tmp/data:/data:ro" -v "$tmp/mdp:/run/secrets/serveur_http_password:ro" "$image" >/dev/null 2>&1
