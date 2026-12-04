@@ -73,6 +73,8 @@ type Server struct {
 	MaxRequestsPerConn int
 	// Logf écrit une ligne de journal. nil = log.Printf (sortie d'erreur, avec la date).
 	Logf func(format string, args ...any)
+	// Metrics : les compteurs de requêtes et de connexions (voir metrics.go). nil = aucune mesure.
+	Metrics *Metrics
 
 	// État interne, protégé par mu. sync.Mutex : un verrou qu'une seule goroutine peut tenir à la fois.
 	// Sans lui, deux goroutines qui modifient la map conns en même temps la corrompraient.
@@ -152,6 +154,7 @@ func (s *Server) Serve(ln net.Listener) error {
 			if !full {
 				<-sem // la place prise n'est pas utilisée : la limite par IP est atteinte
 			}
+			s.Metrics.rejet()
 			select {
 			case rejectSem <- struct{}{}:
 				go func() {
@@ -171,7 +174,9 @@ func (s *Server) Serve(ln net.Listener) error {
 			// go : handleConn tourne en parallèle, et la boucle retourne tout de suite à Accept.
 			// C'est ce qui permet de servir 200 clients en même temps.
 			go func() {
+				s.Metrics.connexion(+1)
 				defer func() {
+					s.Metrics.connexion(-1)
 					s.untrack(conn, ip, true)
 					<-sem // rend la place
 				}()
@@ -513,14 +518,17 @@ func (d *deadlineWriter) Write(p []byte) (int, error) {
 
 // logRequest écrit une ligne par requête : IP, méthode, chemin, statut, durée.
 // Exemple : « 127.0.0.1 GET /cours/td1.pdf 200 12ms ». Pour une requête refusée par le parser,
-// la méthode et le chemin sont « - ».
+// la méthode et le chemin sont « - ». C'est aussi là qu'on compte la requête pour les métriques :
+// chaque requête passe ici exactement une fois, servie ou refusée.
 func (s *Server) logRequest(conn net.Conn, method, target string, status int, debut time.Time) {
+	duree := time.Since(debut)
+	s.Metrics.requete(method, status, duree)
 	// SplitHostPort sépare « 127.0.0.1:52341 » en « 127.0.0.1 » et « 52341 ».
 	ip, _, err := net.SplitHostPort(conn.RemoteAddr().String())
 	if err != nil {
 		ip = conn.RemoteAddr().String()
 	}
-	s.logf("%s %s %s %d %s", ip, method, target, status, time.Since(debut).Round(time.Millisecond))
+	s.logf("%s %s %s %d %s", ip, method, target, status, duree.Round(time.Millisecond))
 }
 
 // logf écrit avec s.Logf, ou avec log.Printf si aucun journal n'est fourni.

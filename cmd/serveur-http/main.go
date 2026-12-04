@@ -19,6 +19,7 @@ import (
 
 	"github.com/PiotrGc/serveur-http/internal/auth"
 	"github.com/PiotrGc/serveur-http/internal/files"
+	"github.com/PiotrGc/serveur-http/internal/metrics"
 	"github.com/PiotrGc/serveur-http/internal/server"
 )
 
@@ -32,6 +33,7 @@ func main() {
 	maxConns := flag.Int("max-conns", server.DefaultMaxConns, "nombre maximum de connexions simultanées")
 	lan := flag.Bool("lan", false, "ouvrir au réseau local (Wi-Fi), avec un mot de passe tiré au hasard")
 	passwordFile := flag.String("password-file", "", "avec -lan : lire le mot de passe dans ce fichier (une ligne, 12 caractères au moins) au lieu de le tirer au hasard")
+	metricsAddr := flag.String("metrics-addr", "", "adresse de la page /metrics pour Prometheus (ex. :9101 dans un conteneur) ; vide = désactivée. Sans mot de passe : ce port ne doit jamais être publié")
 	flag.Parse()
 	// Sans -lan, il n'y a pas de mot de passe : l'option serait ignorée sans rien dire.
 	if *passwordFile != "" && !*lan {
@@ -55,6 +57,14 @@ func main() {
 	}
 	defer d.Close()
 
+	// Les métriques, seulement avec -metrics-addr : sans l'option, le registre reste nil, toutes les
+	// métriques aussi, et rien n'est mesuré ni ouvert.
+	var reg *metrics.Registry
+	if *metricsAddr != "" {
+		reg = metrics.NewRegistry()
+		reg.RegisterRuntime()
+	}
+
 	handler := server.Handler(d.Serve)
 	var password string
 	if *lan {
@@ -69,7 +79,13 @@ func main() {
 		if err != nil {
 			log.Fatalf("mot de passe : %v", err)
 		}
-		handler = (&auth.Guard{Password: password}).Wrap(d.Serve)
+		guard := &auth.Guard{Password: password}
+		if reg != nil {
+			guard.Failures = reg.Counter("serveur_http_auth_failures_total", "Mauvais mots de passe reçus.")
+			guard.Blocked = reg.Counter("serveur_http_auth_blocked_total",
+				"Réponses 429 : une IP bloquée après trop de mauvais mots de passe.")
+		}
+		handler = guard.Wrap(d.Serve)
 	}
 
 	addr := listenAddr(*lan, *port)
@@ -80,6 +96,23 @@ func main() {
 	printBanner(abs, *lan, *port, password, *passwordFile)
 
 	srv := &server.Server{Handler: handler, MaxConns: *maxConns}
+	var msrv *server.Server // le serveur des métriques, nil sans -metrics-addr
+	if reg != nil {
+		srv.Metrics = server.NewMetrics(reg)
+		mln, err := net.Listen("tcp", *metricsAddr)
+		if err != nil {
+			log.Fatalf("impossible d'écouter sur %s pour les métriques : %v", *metricsAddr, err)
+		}
+		// Le même serveur HTTP, avec ses délais et ses limites, mais un autre handler. Peu de places :
+		// seul Prometheus vient ici. Pas de journal : une lecture toutes les 15 s noierait les vraies requêtes.
+		msrv = &server.Server{Handler: server.MetricsHandler(reg), MaxConns: 8, Logf: func(string, ...any) {}}
+		go func() {
+			if err := msrv.Serve(mln); err != nil {
+				log.Printf("serveur des métriques : %v", err)
+			}
+		}()
+		log.Printf("métriques pour Prometheus : http://%s/metrics (sans mot de passe : port à ne jamais publier)", mln.Addr())
+	}
 
 	// signal.NotifyContext rend un contexte qui est « annulé » quand le programme reçoit Ctrl+C
 	// (os.Interrupt) ou SIGTERM (le signal de `docker stop` et de systemd). Sans ça, le programme serait
@@ -101,6 +134,9 @@ func main() {
 		log.Printf("arrêt demandé : on laisse %v aux réponses en cours", shutdownTimeout)
 		sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
+		if msrv != nil {
+			msrv.Shutdown(sctx) // une page de mesures en cours d'envoi n'a rien d'important : pas de message
+		}
 		if err := srv.Shutdown(sctx); err != nil {
 			log.Printf("arrêt forcé : des réponses n'avaient pas fini (%v)", err)
 			return

@@ -29,6 +29,7 @@ Avec `-lan`, le serveur affiche les adresses à taper sur le téléphone (ex. `h
 | `-lan` | non | écoute sur toutes les cartes réseau, mot de passe obligatoire |
 | `-password-file` | aucun | avec `-lan` : mot de passe lu dans ce fichier (une ligne, 12 caractères au moins), au lieu d'être tiré au hasard. Il n'est jamais affiché. Le fichier est refusé si d'autres utilisateurs peuvent le modifier |
 | `-max-conns` | `100` | connexions simultanées au maximum |
+| `-metrics-addr` | aucune | adresse de la page `/metrics` pour Prometheus, sur un second port (ex. `:9101` dans un conteneur). Sans mot de passe : ce port ne doit jamais être publié |
 
 ## Docker
 L'image part de `scratch` : elle ne contient que le binaire, et tourne avec l'utilisateur `nobody` (65534). La CI la publie sur GHCR à chaque tag `v*`.
@@ -37,12 +38,32 @@ L'image part de `scratch` : elle ne contient que le binaire, et tourne avec l'ut
 echo "un-mot-de-passe-assez-long" > mdp.txt && chmod 0644 mdp.txt
 docker run -d -p 127.0.0.1:8080:8080 --read-only --cap-drop ALL --security-opt no-new-privileges \
   -v "$PWD/mon-dossier:/data:ro" -v "$PWD/mdp.txt:/run/secrets/serveur_http_password:ro" \
-  ghcr.io/piotrgc/serveur-http:v1.1
+  ghcr.io/piotrgc/serveur-http:v1.2
 ```
 
 Le conteneur écoute sur toutes ses interfaces (`-lan`), sinon on ne pourrait pas le joindre depuis l'extérieur du conteneur. C'est `-p 127.0.0.1:…` qui garde le port sur la machine. Les adresses « pour le téléphone » qu'il affiche au démarrage sont celles du réseau interne de Docker : il ne faut pas en tenir compte. `scripts/test-image.sh` vérifie tout ça sur une image construite.
 
 Ctrl+C (ou SIGTERM, le signal de `docker stop`) arrête le serveur proprement : il n'accepte plus de connexions et laisse 5 s aux téléchargements en cours.
+
+## Métriques
+
+Avec `-metrics-addr`, un second port sert `/metrics` au format texte de Prometheus. Tout est écrit à la main dans `internal/metrics` (pas de `client_golang`), et la page est servie par le même code HTTP que les fichiers, avec les mêmes délais et limites.
+
+| Métrique | Type | Ce qu'elle mesure |
+|---|---|---|
+| `serveur_http_requests_total{method, code}` | compteur | requêtes traitées, par méthode et par code de réponse |
+| `serveur_http_request_duration_seconds` | histogramme | durée d'une requête, de sa lecture à la fin de la réponse |
+| `serveur_http_connections_active` | jauge | connexions en cours de traitement |
+| `serveur_http_connections_rejected_total` | compteur | connexions refusées avec 503 (serveur plein, limite par IP) |
+| `serveur_http_auth_failures_total` | compteur | mauvais mots de passe (avec `-lan`) |
+| `serveur_http_auth_blocked_total` | compteur | réponses 429 (IP bloquée) |
+| `process_start_time_seconds`, `go_goroutines`, `go_memstats_heap_alloc_bytes` | jauges | le processus |
+
+Aucune donnée du client n'entre dans une étiquette : ni chemin, ni IP. Une méthode que le parser ne connaît pas, et une requête refusée avant d'être comprise, comptent dans `method="OTHER"`. Sinon, un client pourrait créer autant de séries qu'il le veut, et faire tomber Prometheus.
+
+```sh
+docker run … ghcr.io/piotrgc/serveur-http:v1.2 -lan -dir /data -password-file /run/secrets/serveur_http_password -metrics-addr :9101
+```
 
 ## Architecture
 
@@ -120,6 +141,7 @@ Le keep-alive multiplie le débit par 2 à 2,7. Il évite pour chaque requête l
 - Le serveur est en lecture seule : seules les méthodes GET et HEAD sont acceptées, les autres reçoivent une 405.
 - Par défaut, il n'écoute que sur `127.0.0.1`. L'ouverture au réseau se fait seulement avec `-lan`, et elle impose un mot de passe.
 - Le listing échappe les noms de fichiers (`html/template`) et envoie une CSP par empreinte. Les `.html` et `.svg` servis reçoivent une CSP `sandbox`.
+- La page `/metrics` n'a pas de mot de passe : son port ne doit être joignable que par Prometheus, sur un réseau interne. Elle est désactivée par défaut.
 - Chaque version passe Semgrep (`p/golang`, `p/secrets`) et Gitleaks.
 
 ## Limites
@@ -148,3 +170,4 @@ Plus de 130 tests : des tests en table pour le parser, et des tests d'intégrati
 - **V1.0** : README, benchmark (`cmd/bench`)
 - **V1.1** : `-password-file`, l'image Docker `scratch` et la CI (tests, puis publication sur GHCR)
 - **V1.1.1** : arrêt propre sur SIGTERM (`docker stop`), et non plus seulement sur Ctrl+C
+- **V1.2** : les métriques Prometheus (`-metrics-addr`), écrites à la main : compteurs, jauges, histogrammes et format texte, vérifiés par `promtool`

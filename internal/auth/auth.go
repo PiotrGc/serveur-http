@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/PiotrGc/serveur-http/internal/http1"
+	"github.com/PiotrGc/serveur-http/internal/metrics"
 )
 
 // alphabet : les caractères du mot de passe. Pas de 0/O ni de 1/l/I, qu'on confond en les recopiant
@@ -47,6 +48,10 @@ type Guard struct {
 	Window      time.Duration    // fenêtre dans laquelle on compte les échecs
 	Block       time.Duration    // durée du blocage
 	Now         func() time.Time // nil = time.Now ; les tests y mettent une horloge qu'ils avancent
+	// Failures et Blocked : les compteurs des mauvais mots de passe et des réponses 429. nil = aucune
+	// mesure (sans -metrics-addr). Un pic de Failures, c'est quelqu'un qui essaie de deviner le mot de passe.
+	Failures *metrics.Counter
+	Blocked  *metrics.Counter
 
 	mu    sync.Mutex
 	fails map[string]*record // par IP
@@ -64,6 +69,7 @@ func (g *Guard) Wrap(next func(*http1.Request) *http1.Response) func(*http1.Requ
 	return func(req *http1.Request) *http1.Response {
 		ip := req.RemoteAddr
 		if wait := g.blocked(ip); wait > 0 {
+			g.Blocked.Inc()
 			return tooMany(wait)
 		}
 		header, present := req.Headers["authorization"]
@@ -73,7 +79,9 @@ func (g *Guard) Wrap(next func(*http1.Request) *http1.Response) func(*http1.Requ
 			return unauthorized()
 		}
 		if !g.check(header) {
+			g.Failures.Inc()
 			if wait := g.fail(ip); wait > 0 {
+				g.Blocked.Inc()
 				return tooMany(wait)
 			}
 			return unauthorized()

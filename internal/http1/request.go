@@ -27,6 +27,12 @@ var knownMethods = map[string]bool{
 	"CONNECT": true, "OPTIONS": true, "TRACE": true, "PATCH": true,
 }
 
+// IsKnownMethod dit si method fait partie des méthodes que le parser accepte.
+// Utilisé par les métriques (internal/server) pour ne jamais créer une étiquette avec un texte libre.
+func IsKnownMethod(method string) bool {
+	return knownMethods[method]
+}
+
 // Request est une requête HTTP déjà découpée.
 // Headers a ses noms en minuscules, puisque les noms d'en-têtes ne sont pas sensibles à la casse
 // (RFC 9110 §5.1) : on cherche toujours req.Headers["host"], jamais "Host".
