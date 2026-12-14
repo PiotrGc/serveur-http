@@ -1,5 +1,28 @@
 # serveur-http
 
+Un serveur HTTP/1.1 en Go écrit sans `net/http`, octet par octet sur une socket TCP, qui partage un dossier en lecture seule avec Range, gzip, chunked et keep-alive.
+
+[![ci](https://github.com/PiotrGc/serveur-http/actions/workflows/ci.yml/badge.svg)](https://github.com/PiotrGc/serveur-http/actions/workflows/ci.yml)
+
+```mermaid
+flowchart LR
+  C["Client<br/>navigateur, curl, téléphone"] -->|octets TCP| S["internal/server<br/>une goroutine par connexion<br/>limites, délais, keep-alive"]
+  S --> P["internal/http1<br/>lecture de la requête"]
+  P --> A["internal/auth<br/>Basic Auth (avec -lan)"]
+  A --> F["internal/files<br/>os.Root, listing, Range"]
+  F --> W["internal/http1<br/>réponse : gzip, chunked"]
+  W --> C
+  S -.-> M["/metrics<br/>second port, pour Prometheus"]
+```
+
+**Ce que j'ai appris**
+- Ce que cache `net/http` : lire une requête octet par octet, les limites 414 et 431, le refus du request smuggling.
+- La concurrence en Go : une goroutine par connexion, un sémaphore global et une limite par IP.
+- Les requêtes Range (206, 416), qui permettent d'avancer dans une vidéo depuis un téléphone.
+- Exposer un service sans risque : `os.Root` contre la traversée de chemins, Basic Auth en temps constant, image `scratch` non root.
+
+---
+
 Un serveur HTTP/1.1 écrit en Go **sans `net/http`**, directement sur une socket TCP. Le but : comprendre ce que les librairies cachent, c'est-à-dire le parsing des octets, la concurrence, le keep-alive, les requêtes Range, gzip et chunked.
 
 Son usage : partager un dossier **en lecture seule** sur le Wi-Fi de la maison, pour lire des PDF de cours ou regarder des vidéos depuis un téléphone, en avançant dedans.
