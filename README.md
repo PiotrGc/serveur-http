@@ -1,5 +1,28 @@
 # serveur-http
 
+[![CI](https://github.com/PiotrGc/serveur-http/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/PiotrGc/serveur-http/actions/workflows/ci.yml)
+
+Un serveur HTTP/1.1 écrit en Go sans `net/http`, sur une socket TCP brute. Le parser, le keep-alive, les requêtes Range, gzip et chunked sont faits à la main, et il tient 11 400 requêtes par seconde en keep-alive sur mon PC.
+
+![Démo : une requête Range (206), une tentative de request smuggling (400) et une traversée de chemin (404)](docs/demo.gif)
+
+```mermaid
+flowchart LR
+    client["Client (navigateur, curl, téléphone)"] -- "octets TCP" --> server["internal/server<br/>une goroutine par connexion<br/>limites et délais"]
+    server --> parse["internal/http1<br/>ParseRequest (RFC 9112)"]
+    parse --> auth["internal/auth<br/>mot de passe, avec -lan"]
+    auth --> files["internal/files<br/>os.Root, listing, Range"]
+    files --> write["internal/http1<br/>WriteResponse, gzip, chunked"]
+    write -- "octets TCP" --> client
+    server -.-> metrics["internal/metrics<br/>/metrics sur un 2e port"]
+```
+
+## Ce que j'ai appris
+- Lire HTTP octet par octet en suivant la RFC 9112. Un parser tolérant laisse passer le request smuggling, alors le mien refuse tout ce qui est ambigu.
+- La concurrence en Go : une goroutine par connexion, un sémaphore pour en limiter le nombre, et des délais contre slowloris et le slow read.
+- Lire un benchmark avant de conclure. Le premier passage a donné 12 réponses 503 sur 5000 : la limite de connexions était réglée pile au nombre de clients, et `net/http` en ouvre parfois une de plus. Ce n'était pas un bug du serveur.
+- Tester les tests par mutation : je casse le code exprès, et un test doit échouer.
+
 Un serveur HTTP/1.1 en Go écrit sans `net/http`, octet par octet sur une socket TCP, qui partage un dossier en lecture seule avec Range, gzip, chunked et keep-alive.
 
 [![ci](https://github.com/PiotrGc/serveur-http/actions/workflows/ci.yml/badge.svg)](https://github.com/PiotrGc/serveur-http/actions/workflows/ci.yml)
