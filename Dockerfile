@@ -6,7 +6,7 @@
 
 # Version de Go épinglée, et l'image aussi par son empreinte (digest) : le même Dockerfile donne la même
 # image dans six mois, même si le tag est republié. Alpine : l'image de compilation la plus légère à télécharger.
-FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS build
 WORKDIR /src
 # Aucune dépendance externe (pas de go.sum) : pas de « go mod download ». On copie tout le code d'un coup.
 COPY . .
